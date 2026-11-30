@@ -82,6 +82,8 @@ type Options struct {
 	ProtocolCacheSize int
 
 	ScanInterval time.Duration
+
+	HTTP2ConnectionCacheSize int
 }
 
 const (
@@ -91,6 +93,8 @@ const (
 	DefaultChannelBufferLen   = 20
 	DefaultProtocolCacheSize  = 1024
 	DefaultScanInterval       = 30 * time.Second
+
+	DefaultHTTP2ConnectionCacheSize = ebpfcommon.DefaultHTTP2ConnectionCacheSize
 )
 
 func New(opts Options) (*Capture, error) {
@@ -155,6 +159,7 @@ func buildConfig(opts Options) (*obi.Config, error) {
 	cfg.EBPF.MongoRequestsCacheSize = protocolCacheSize
 	cfg.EBPF.KafkaTopicUUIDCacheSize = protocolCacheSize
 	cfg.EBPF.CouchbaseDBCacheSize = protocolCacheSize
+	cfg.EBPF.HTTP2ConnectionCacheSize = cmp.Or(opts.HTTP2ConnectionCacheSize, DefaultHTTP2ConnectionCacheSize)
 	// Observe traffic without injecting headers.
 	cfg.EBPF.ContextPropagation = config.ContextPropagationDisabled
 	cfg.EBPF.MaxTransactionTime = cmp.Or(opts.MaxTransactionTime, DefaultMaxTransactionTime)

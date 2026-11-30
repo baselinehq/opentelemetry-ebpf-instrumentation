@@ -298,6 +298,8 @@ type CouchbaseBucketInfo struct {
 
 const maxPendingGoHTTPClientRequests = 1024
 
+const DefaultHTTP2ConnectionCacheSize = 10 * 1024
+
 type pendingGoHTTPClientRequest struct {
 	trace     HTTPRequestTrace
 	createdAt time.Time
@@ -436,7 +438,14 @@ func NewEBPFParseContext(cfg *config.EBPFTracer, spansChan *msg.Queue[[]request.
 		emitSpans                  func([]request.Span)
 	)
 
-	h2c, _ := lru.New[uint64, *h2Connection](1024 * 10)
+	h2cSize := DefaultHTTP2ConnectionCacheSize
+	if cfg != nil && cfg.HTTP2ConnectionCacheSize > 0 {
+		h2cSize = cfg.HTTP2ConnectionCacheSize
+	}
+	h2c, err := lru.New[uint64, *h2Connection](h2cSize)
+	if err != nil {
+		panic(fmt.Errorf("creating HTTP/2 connection cache of size %d: %w", h2cSize, err))
+	}
 	largeBuffers := expirable.NewLRU[largeBufferKey, *largebuf.LargeBuffer](1024, nil, 5*time.Minute)
 	postgresDBNames, _ := simplelru.NewLRU[BpfConnectionInfoT, string](4096, nil)
 

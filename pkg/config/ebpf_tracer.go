@@ -147,6 +147,8 @@ type EBPFTracer struct {
 	// MongoDB requests cache size.
 	MongoRequestsCacheSize int `yaml:"mongo_requests_cache_size" env:"OTEL_EBPF_BPF_MONGO_REQUESTS_CACHE_SIZE" validate:"gt=0"`
 
+	HTTP2ConnectionCacheSize int `yaml:"http2_connection_cache_size" env:"OTEL_EBPF_BPF_HTTP2_CONNECTION_CACHE_SIZE" validate:"gte=0"`
+
 	// Configure data extraction/parsing based on protocol
 	PayloadExtraction PayloadExtraction `yaml:"payload_extraction"`
 
