@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
-	"sync"
 
 	"github.com/grafana/go-offsets-tracker/pkg/offsets"
 	"github.com/hashicorp/go-version"
@@ -797,7 +796,7 @@ func (i *Inspector) structMemberOffsetsFor(members map[string]structInfo) (Field
 	var offs FieldOffsets
 	var expected map[GoOffset]struct{}
 	dwarfData, err := i.dwarf()
-	i.dwarf = sync.OnceValues(elfFile.DWARF)
+	i.dwarf = typeDWARFLoader(elfFile)
 	if err == nil {
 		offs, expected = structMemberOffsetsFromDwarfFor(dwarfData, members)
 		if len(expected) > 0 {

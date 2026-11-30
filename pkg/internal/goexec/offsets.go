@@ -116,7 +116,7 @@ func (i *Inspector) inspectOffsets(funcs []string, members map[string]structInfo
 	}
 
 	defer func() {
-		i.dwarf = sync.OnceValues(i.file.DWARF)
+		i.dwarf = typeDWARFLoader(i.file)
 		i.abis = nil
 	}()
 

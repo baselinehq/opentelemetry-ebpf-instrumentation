@@ -293,10 +293,18 @@ func (c *Capture) attachPID(pid int32, live map[executableID]struct{}) (bool, er
 	}
 
 	var elfFile *elf.File
+	var image []byte
 	var inspector *goexec.Inspector
 	defer func() {
 		if elfFile != nil {
-			elfFile.Close()
+			if err := elfFile.Close(); err != nil {
+				slog.Debug("obicapture: closing executable", "exe", exePath, "error", err)
+			}
+		}
+		if image != nil {
+			if err := syscall.Munmap(image); err != nil {
+				slog.Debug("obicapture: unmapping executable", "exe", exePath, "error", err)
+			}
 		}
 	}()
 	openExecutable := func() error {
@@ -305,10 +313,15 @@ func (c *Capture) attachPID(pid int32, live map[executableID]struct{}) (bool, er
 		}
 		var err error
 		elfFile, err = elf.Open(exePath)
-		if err == nil {
-			inspector = goexec.NewInspector(elfFile)
+		if err != nil {
+			return err
 		}
-		return err
+		image, err = mapExecutable(exePath)
+		if err != nil {
+			slog.Debug("obicapture: cannot map executable; reading sections into memory", "exe", exePath, "error", err)
+		}
+		inspector = goexec.NewMappedInspector(elfFile, image)
+		return nil
 	}
 	flavor := classify(c.procFS, pid, id, c.goTLS, func() (bool, error) {
 		if err := openExecutable(); err != nil {
@@ -394,6 +407,26 @@ func (c *Capture) attachPID(pid int32, live map[executableID]struct{}) (bool, er
 	}
 	c.allowed[pid] = allowedProcess{key: key, ns: ns, start: processStartTime(c.procFS, uint32(pid))}
 	return !inodeKnown, nil
+}
+
+func mapExecutable(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err := f.Close(); err != nil {
+			slog.Debug("obicapture: closing mapped executable", "exe", path, "error", err)
+		}
+	}()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if st.Size() == 0 {
+		return nil, nil
+	}
+	return syscall.Mmap(int(f.Fd()), 0, int(st.Size()), syscall.PROT_READ, syscall.MAP_PRIVATE)
 }
 
 func pruneStale[V any](cache map[executableID]V, live map[executableID]struct{}) {

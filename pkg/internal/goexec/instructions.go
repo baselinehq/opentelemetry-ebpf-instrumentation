@@ -281,7 +281,7 @@ func (i *Inspector) findGoSymbolTable() (*gosym.Table, error) {
 		gopclntab = elfF.Section(".data.rel.ro.gopclntab")
 	}
 	if gopclntab != nil {
-		if pclndat, err = gopclntab.Data(); err != nil {
+		if pclndat, err = i.sectionData(gopclntab); err != nil {
 			return nil, fmt.Errorf("acquiring .gopclntab data: %w", err)
 		}
 	}
@@ -513,7 +513,7 @@ func (i *Inspector) moduledataCandidates(gopclntabAddr uint64, mdoffs goabi.Modu
 		if sec.Type == elf.SHT_NOBITS || sec.Type == elf.SHT_NULL || sec.Flags&elf.SHF_WRITE == 0 {
 			continue
 		}
-		data, err := sec.Data()
+		data, err := i.sectionData(sec)
 		if err != nil {
 			continue
 		}
