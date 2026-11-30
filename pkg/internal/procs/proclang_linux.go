@@ -164,19 +164,21 @@ func FindExeSymbolsByNameAndSubstring(f *elf.File, symbolNames, symbolSubstrings
 		},
 	}
 
-	syms, err := f.Symbols()
-	if err != nil && !errors.Is(err, elf.ErrNoSymbols) {
-		return nil, nil, err
+	matchesAny := func(name string) bool {
+		for _, collector := range collectors {
+			if _, ok := collector.matches(name, collector.symbolNames); ok {
+				return true
+			}
+		}
+		return false
 	}
-
-	collectSymbols(f, syms, collectors, types...)
-
-	dynsyms, err := f.DynamicSymbols()
-	if err != nil && !errors.Is(err, elf.ErrNoSymbols) {
-		return nil, nil, err
+	for _, table := range []elf.SectionType{elf.SHT_SYMTAB, elf.SHT_DYNSYM} {
+		syms, err := SymbolsMatching(f, table, matchesAny)
+		if err != nil && !errors.Is(err, elf.ErrNoSymbols) {
+			return nil, nil, err
+		}
+		collectSymbols(f, syms, collectors, types...)
 	}
-
-	collectSymbols(f, dynsyms, collectors, types...)
 
 	return exactAddresses, substringAddresses, nil
 }

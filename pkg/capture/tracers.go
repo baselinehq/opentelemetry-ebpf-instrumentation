@@ -127,7 +127,8 @@ func limitUnusedMaps(spec *ebpf.CollectionSpec) {
 			"nodejs_fd_map", "python_context_task", "python_task_generation",
 			"python_task_state", "python_thread_state", "python_runtime_metric_targets",
 			"python_runtime_metric_snapshots", "puma_task_connections", "puma_worker_tasks",
-			"nginx_upstream", "upstream_init_args", "obi_usdt_ip_to_spec_id", "obi_usdt_specs":
+			"nginx_upstream", "upstream_init_args", "obi_usdt_ip_to_spec_id", "obi_usdt_specs",
+			"active_spans", "go_auto_activation_attempts":
 			if m.Type == ebpf.Hash || m.Type == ebpf.LRUHash {
 				m.MaxEntries = 1
 			}
