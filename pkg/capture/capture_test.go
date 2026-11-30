@@ -8,7 +8,7 @@ package capture
 import "testing"
 
 func TestCaptureConfigAllowsReaderProgress(t *testing.T) {
-	cfg, err := buildConfig([]string{"x-costgraph-*"})
+	cfg, err := buildConfig(Options{HeaderPrefixes: []string{"x-costgraph-*"}})
 	if err != nil {
 		t.Fatal(err)
 	}

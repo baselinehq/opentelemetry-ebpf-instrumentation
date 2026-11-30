@@ -37,16 +37,11 @@ import (
 	"go.opentelemetry.io/obi/pkg/pipe/msg"
 )
 
-const scanInterval = 30 * time.Second
-
-const channelBufferLen = 100
-
-const maxCapturedBytes = 256 << 10
-
 const maxCachedExecutables = 1024
 
 type Capture struct {
-	procFS string
+	procFS       string
+	scanInterval time.Duration
 
 	tracer  *obiebpf.ProcessTracer
 	events  *ebpfcommon.EBPFEventContext
@@ -77,9 +72,26 @@ type Options struct {
 	HeaderPrefixes []string
 
 	ProtocolMapEntries uint32
+
+	MaxCapturedBytes uint32
+
+	MaxTransactionTime time.Duration
+
+	ChannelBufferLen int
+
+	ProtocolCacheSize int
+
+	ScanInterval time.Duration
 }
 
-const DefaultProtocolMapEntries = 1024
+const (
+	DefaultProtocolMapEntries = 1024
+	DefaultMaxCapturedBytes   = 256 << 10
+	DefaultMaxTransactionTime = 60 * time.Second
+	DefaultChannelBufferLen   = 20
+	DefaultProtocolCacheSize  = 1024
+	DefaultScanInterval       = 30 * time.Second
+)
 
 func New(opts Options) (*Capture, error) {
 	if opts.ProcFSPath == "" {
@@ -87,8 +99,9 @@ func New(opts Options) (*Capture, error) {
 	}
 
 	protocolMapEntries := cmp.Or(opts.ProtocolMapEntries, DefaultProtocolMapEntries)
+	channelBufferLen := cmp.Or(opts.ChannelBufferLen, DefaultChannelBufferLen)
 
-	cfg, err := buildConfig(opts.HeaderPrefixes)
+	cfg, err := buildConfig(opts)
 	if err != nil {
 		return nil, err
 	}
@@ -111,30 +124,31 @@ func New(opts Options) (*Capture, error) {
 	}
 
 	return &Capture{
-		procFS:  opts.ProcFSPath,
-		tracer:  tracer,
-		events:  events,
-		spans:   spans,
-		records: make(chan []Exchange, channelBufferLen),
-		seen:    make(map[inodeKey]*obiebpf.Instrumentable),
-		allowed: make(map[int32]allowedProcess),
-		goTLS:   make(map[executableID]bool),
-		offsets: make(map[executableID]*goexec.Offsets),
-		skip:    make(map[executableID]struct{}),
+		procFS:       opts.ProcFSPath,
+		scanInterval: cmp.Or(opts.ScanInterval, DefaultScanInterval),
+		tracer:       tracer,
+		events:       events,
+		spans:        spans,
+		records:      make(chan []Exchange, channelBufferLen),
+		seen:         make(map[inodeKey]*obiebpf.Instrumentable),
+		allowed:      make(map[int32]allowedProcess),
+		goTLS:        make(map[executableID]bool),
+		offsets:      make(map[executableID]*goexec.Offsets),
+		skip:         make(map[executableID]struct{}),
 	}, nil
 }
 
-func buildConfig(headerPrefixes []string) (*obi.Config, error) {
+func buildConfig(opts Options) (*obi.Config, error) {
 	cfg := &obi.Config{}
 	// BatchLength also sizes the reader pool; zero deadlocks before the first read.
 	cfg.EBPF.BatchLength = 100
 	cfg.EBPF.BatchTimeout = time.Second
 
 	cfg.EBPF.BPFFSPath = "/sys/fs/bpf/"
-	cfg.EBPF.BufferSizes.HTTP = maxCapturedBytes
+	cfg.EBPF.BufferSizes.HTTP = cmp.Or(opts.MaxCapturedBytes, DefaultMaxCapturedBytes)
 	cfg.EBPF.TLSHTTP2Capture = true
 
-	const protocolCacheSize = 1024
+	protocolCacheSize := cmp.Or(opts.ProtocolCacheSize, DefaultProtocolCacheSize)
 	cfg.EBPF.MySQLPreparedStatementsCacheSize = protocolCacheSize
 	cfg.EBPF.PostgresPreparedStatementsCacheSize = protocolCacheSize
 	cfg.EBPF.MSSQLPreparedStatementsCacheSize = protocolCacheSize
@@ -143,13 +157,13 @@ func buildConfig(headerPrefixes []string) (*obi.Config, error) {
 	cfg.EBPF.CouchbaseDBCacheSize = protocolCacheSize
 	// Observe traffic without injecting headers.
 	cfg.EBPF.ContextPropagation = config.ContextPropagationDisabled
-	cfg.EBPF.MaxTransactionTime = 2 * time.Minute
+	cfg.EBPF.MaxTransactionTime = cmp.Or(opts.MaxTransactionTime, DefaultMaxTransactionTime)
 	cfg.EBPF.HTTPRequestTimeout = 30 * time.Second
 	cfg.EBPF.DNSRequestTimeout = 5 * time.Second
 	cfg.EBPF.GoHTTPClientBufferTimeout = 5 * time.Second
 	cfg.ShutdownTimeout = 10 * time.Second
 
-	rules, err := headerRules(headerPrefixes)
+	rules, err := headerRules(opts.HeaderPrefixes)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +206,7 @@ func (c *Capture) Run(ctx context.Context) {
 	go func() {
 		defer close(scanDone)
 		defer stopTracer()
-		ticker := time.NewTicker(scanInterval)
+		ticker := time.NewTicker(c.scanInterval)
 		defer ticker.Stop()
 		for {
 			select {
