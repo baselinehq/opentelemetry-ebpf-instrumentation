@@ -26,12 +26,12 @@ const (
 	h2CaptureStreamLimit = 512
 )
 
-// Layout is asserted to be 72 bytes in both the BPF source and Go tests.
+// Layout is asserted to be 80 bytes in both the BPF source and Go tests.
 type tlsH2Chunk struct {
 	Type, Direction             uint8
 	Pad                         uint16
 	Len                         uint32
-	Generation, Offset          uint64
+	Generation, Offset, Time    uint64
 	HostPID, UserPID, Namespace uint32
 	Conn                        BpfConnectionInfoT
 }
@@ -54,15 +54,18 @@ type tlsH2Direction struct {
 	endStream    bool
 	headerBytes  int
 	header       http.Header
+	frameTime    uint64
 }
 type tlsH2Stream struct {
 	reqBytes, respBytes int64
+	start, end          uint64
 	request, response   bool
 	reqEnd, respEnd     bool
 	method, path        string
 	authority           string
 	status              int
 	headers             http.Header
+	responseHeaders     http.Header
 }
 type tlsH2Capture struct {
 	generation uint64
@@ -71,6 +74,7 @@ type tlsH2Capture struct {
 	directions [2]tlsH2Direction
 	streams    map[uint32]*tlsH2Stream
 	bad        bool
+	now        uint64
 }
 
 func newTLSH2Capture(e *tlsH2Chunk) *tlsH2Capture {
@@ -127,6 +131,7 @@ func readTLSH2Capture(ctx *EBPFParseContext, record *ringbuf.Record) (request.Sp
 		c = newTLSH2Capture(e)
 		ctx.tlsH2Captures.Add(key, c)
 	}
+	c.now = e.Time
 	if !c.bad && !c.consume(ctx, e.Direction, e.Offset, record.RawSample[size:]) {
 		c.invalidate()
 	}
@@ -139,6 +144,9 @@ func (c *tlsH2Capture) consume(ctx *EBPFParseContext, direction uint8, offset ui
 		return false
 	}
 	d.offset += uint64(len(data))
+	if len(d.buf) == 0 {
+		d.frameTime = c.now
+	}
 	d.buf = append(d.buf, data...)
 	if d.preface {
 		n := min(len(d.buf), len(http2.ClientPreface))
@@ -150,6 +158,7 @@ func (c *tlsH2Capture) consume(ctx *EBPFParseContext, direction uint8, offset ui
 		}
 		d.buf = d.buf[n:]
 		d.preface = false
+		d.frameTime = c.now
 	}
 	for len(d.buf) >= 9 {
 		n := int(d.buf[0])<<16 | int(d.buf[1])<<8 | int(d.buf[2])
@@ -168,6 +177,7 @@ func (c *tlsH2Capture) consume(ctx *EBPFParseContext, direction uint8, offset ui
 			return false
 		}
 		d.buf = d.buf[n+9:]
+		d.frameTime = c.now
 	}
 	if len(d.buf) == 0 {
 		d.buf = nil
@@ -197,6 +207,9 @@ func (c *tlsH2Capture) frame(ctx *EBPFParseContext, direction uint8, f http2.Fra
 			c.streams[id] = s
 		}
 		if direction == directionSend {
+			if !s.request {
+				s.start = d.frameTime
+			}
 			s.reqBytes += size
 		} else {
 			s.respBytes += size
@@ -287,7 +300,7 @@ func (c *tlsH2Capture) header(ctx *EBPFParseContext, direction uint8, id uint32,
 			if s.method == "" {
 				return false
 			}
-			span := request.Span{Type: request.EventTypeHTTPClient}
+			span := request.Span{Type: request.EventTypeHTTPClient, Method: s.method, Path: s.path}
 			if ctx.httpEnricher != nil {
 				ctx.httpEnricher.EnrichRequestOnly(&span, &http.Request{Header: d.header})
 			}
@@ -307,6 +320,11 @@ func (c *tlsH2Capture) header(ctx *EBPFParseContext, direction uint8, id uint32,
 			if n >= 200 {
 				s.status = n
 				s.response = true
+				span := request.Span{Type: request.EventTypeHTTPClient, Method: s.method, Path: s.path, Status: n}
+				if ctx.httpEnricher != nil {
+					ctx.httpEnricher.EnrichResponseOnly(&span, &http.Response{Header: d.header})
+				}
+				s.responseHeaders = span.ResponseHeaders
 			}
 		} else if !s.response {
 			return false
@@ -323,6 +341,7 @@ func (c *tlsH2Capture) header(ctx *EBPFParseContext, direction uint8, id uint32,
 }
 
 func (c *tlsH2Capture) complete(ctx *EBPFParseContext, id uint32, s *tlsH2Stream) {
+	s.end = max(s.end, s.start, c.now)
 	if !s.request || !s.response || !s.reqEnd || !s.respEnd {
 		return
 	}
@@ -330,9 +349,10 @@ func (c *tlsH2Capture) complete(ctx *EBPFParseContext, id uint32, s *tlsH2Stream
 	ctx.emitExtraSpans(request.Span{
 		Type: request.EventTypeHTTPClient, ProtoVersion: request.ProtoVersionHTTP2,
 		Pid: c.pid, Method: s.method, Path: s.path, Status: s.status,
-		Statement: "https" + request.SchemeHostSeparator + s.authority, RequestHeaders: s.headers,
+		Statement: "https" + request.SchemeHostSeparator + s.authority, RequestHeaders: s.headers, ResponseHeaders: s.responseHeaders,
 		Peer: net.IP(c.conn.S_addr[:]).String(), Host: net.IP(c.conn.D_addr[:]).String(),
 		PeerPort: int(c.conn.S_port), HostPort: int(c.conn.D_port),
+		RequestStart: int64(s.start), Start: int64(s.start), End: int64(s.end),
 		RequestMessageBytes: s.reqBytes, ResponseMessageBytes: s.respBytes,
 	})
 }

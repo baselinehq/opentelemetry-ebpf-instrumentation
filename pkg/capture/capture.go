@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -70,6 +71,8 @@ type Options struct {
 	ProcFSPath string
 
 	HeaderPrefixes []string
+
+	ResponseHeaders []string
 
 	ProtocolMapEntries uint32
 
@@ -168,7 +171,7 @@ func buildConfig(opts Options) (*obi.Config, error) {
 	cfg.EBPF.GoHTTPClientBufferTimeout = 5 * time.Second
 	cfg.ShutdownTimeout = 10 * time.Second
 
-	rules, err := headerRules(opts.HeaderPrefixes)
+	rules, err := headerRules(opts.HeaderPrefixes, opts.ResponseHeaders)
 	if err != nil {
 		return nil, err
 	}
@@ -480,7 +483,7 @@ func (c *Capture) Close() {
 	})
 }
 
-func headerRules(prefixes []string) ([]config.HTTPParsingRule, error) {
+func headerRules(prefixes, responseHeaders []string) ([]config.HTTPParsingRule, error) {
 	if len(prefixes) == 0 {
 		return nil, fmt.Errorf("obicapture: no header prefixes configured")
 	}
@@ -488,10 +491,23 @@ func headerRules(prefixes []string) ([]config.HTTPParsingRule, error) {
 	for _, p := range prefixes {
 		patterns = append(patterns, services.NewGlob(p))
 	}
-	return []config.HTTPParsingRule{{
+	rules := []config.HTTPParsingRule{{
 		Action: config.HTTPParsingActionInclude,
 		Type:   config.HTTPParsingRuleTypeHeaders,
 		Scope:  config.HTTPParsingScopeRequest,
 		Match:  config.HTTPParsingMatch{Patterns: patterns},
-	}}, nil
+	}}
+	if len(responseHeaders) == 0 {
+		return rules, nil
+	}
+	responsePatterns := make([]services.GlobAttr, 0, len(responseHeaders))
+	for _, h := range responseHeaders {
+		responsePatterns = append(responsePatterns, services.NewGlob(strings.ToLower(h)))
+	}
+	return append(rules, config.HTTPParsingRule{
+		Action: config.HTTPParsingActionInclude,
+		Type:   config.HTTPParsingRuleTypeHeaders,
+		Scope:  config.HTTPParsingScopeResponse,
+		Match:  config.HTTPParsingMatch{Patterns: responsePatterns},
+	}), nil
 }

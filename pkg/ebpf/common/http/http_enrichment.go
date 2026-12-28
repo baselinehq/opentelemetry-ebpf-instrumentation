@@ -141,6 +141,18 @@ func (e *HTTPEnricher) EnrichRequestOnly(baseSpan *request.Span, req *http.Reque
 	return true
 }
 
+func (e *HTTPEnricher) EnrichResponseOnly(baseSpan *request.Span, resp *http.Response) bool {
+	if resp == nil {
+		return false
+	}
+	respHeaders := e.processHeaders(resp.Header, config.HTTPParsingScopeResponse, baseSpan)
+	if len(respHeaders) == 0 {
+		return false
+	}
+	baseSpan.ResponseHeaders = respHeaders
+	return true
+}
+
 // processHeaders evaluates header rules and returns a map of headers to
 // include or obfuscate. The map is allocated lazily.
 func (e *HTTPEnricher) processHeaders(

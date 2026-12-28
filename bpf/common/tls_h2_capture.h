@@ -19,11 +19,12 @@ typedef struct tls_h2_chunk {
     u32 len;
     u64 generation;
     u64 offset;
+    u64 time;
     pid_info pid;
     connection_info_t conn;
     u8 buf[];
 } tls_h2_chunk_t;
-_Static_assert(sizeof(tls_h2_chunk_t) == 72, "TLS HTTP2 event layout");
+_Static_assert(sizeof(tls_h2_chunk_t) == 80, "TLS HTTP2 event layout");
 
 typedef struct tls_h2_connection {
     u64 generation;
@@ -101,6 +102,7 @@ static __always_inline bool tls_h2_return(go_addr_key_t *g, s64 len) {
     event->direction = direction;
     event->pad = 0;
     event->generation = state->generation;
+    event->time = bpf_ktime_get_ns();
     event->conn = state->conn;
     task_pid(&event->pid);
     u32 size = len;
@@ -131,6 +133,7 @@ static __always_inline void tls_h2_close(go_addr_key_t *key) {
             event->len = 0;
             event->generation = state->generation;
             event->offset = 0;
+            event->time = 0;
             event->conn = state->conn;
             task_pid(&event->pid);
             bpf_ringbuf_output(&events, event, sizeof(*event), get_flags());

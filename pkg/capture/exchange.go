@@ -37,7 +37,7 @@ const (
 	ProtocolMongoDB    Protocol = "mongodb"
 )
 
-// Exchange is an observed request or DNS answer. Headers follow Options.HeaderPrefixes.
+// Exchange is an observed request or DNS answer. Request headers follow Options.HeaderPrefixes and response headers Options.ResponseHeaders.
 // Message bytes include HTTP framing and headers, excluding TLS overhead and
 // HTTP/2 connection-control frames. Zero means a complete size was not measured.
 // An exchange may be incomplete; consumers must check both sizes.
@@ -52,6 +52,7 @@ type Exchange struct {
 	Protocol             Protocol
 	Operation            string
 	RequestHeaders       map[string][]string
+	ResponseHeaders      map[string][]string
 	RequestMessageBytes  int64
 	ResponseMessageBytes int64
 	Duration             time.Duration
@@ -113,6 +114,7 @@ func requestExchange(s *request.Span, protocol Protocol, operation string) Excha
 		Kind: ExchangeRequest, Protocol: protocol, Operation: operation, Client: s.IsClientSpan(), HostPID: uint32(s.Pid.HostPID),
 		SrcIP: s.Peer, DstIP: s.Host, DstPort: s.HostPort,
 		RequestHeaders:       s.RequestHeaders,
+		ResponseHeaders:      s.ResponseHeaders,
 		RequestMessageBytes:  s.RequestMessageBytes,
 		ResponseMessageBytes: s.ResponseMessageBytes,
 		Duration:             time.Duration(s.End - s.RequestStart),
