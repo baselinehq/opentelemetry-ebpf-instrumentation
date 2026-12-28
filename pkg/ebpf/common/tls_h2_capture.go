@@ -54,6 +54,7 @@ type tlsH2Direction struct {
 	endStream    bool
 	headerBytes  int
 	header       http.Header
+	frameTime    uint64
 }
 type tlsH2Stream struct {
 	reqBytes, respBytes int64
@@ -130,7 +131,7 @@ func readTLSH2Capture(ctx *EBPFParseContext, record *ringbuf.Record) (request.Sp
 		c = newTLSH2Capture(e)
 		ctx.tlsH2Captures.Add(key, c)
 	}
-	c.now = e.Time
+	c.now = max(c.now, e.Time)
 	if !c.bad && !c.consume(ctx, e.Direction, e.Offset, record.RawSample[size:]) {
 		c.invalidate()
 	}
@@ -143,6 +144,9 @@ func (c *tlsH2Capture) consume(ctx *EBPFParseContext, direction uint8, offset ui
 		return false
 	}
 	d.offset += uint64(len(data))
+	if len(d.buf) == 0 {
+		d.frameTime = c.now
+	}
 	d.buf = append(d.buf, data...)
 	if d.preface {
 		n := min(len(d.buf), len(http2.ClientPreface))
@@ -154,6 +158,7 @@ func (c *tlsH2Capture) consume(ctx *EBPFParseContext, direction uint8, offset ui
 		}
 		d.buf = d.buf[n:]
 		d.preface = false
+		d.frameTime = c.now
 	}
 	for len(d.buf) >= 9 {
 		n := int(d.buf[0])<<16 | int(d.buf[1])<<8 | int(d.buf[2])
@@ -172,6 +177,7 @@ func (c *tlsH2Capture) consume(ctx *EBPFParseContext, direction uint8, offset ui
 			return false
 		}
 		d.buf = d.buf[n+9:]
+		d.frameTime = c.now
 	}
 	if len(d.buf) == 0 {
 		d.buf = nil
@@ -197,7 +203,7 @@ func (c *tlsH2Capture) frame(ctx *EBPFParseContext, direction uint8, f http2.Fra
 			if len(c.streams) >= h2CaptureStreamLimit {
 				return false
 			}
-			s = &tlsH2Stream{start: c.now}
+			s = &tlsH2Stream{start: d.frameTime}
 			c.streams[id] = s
 		}
 		if direction == directionSend {
@@ -291,7 +297,7 @@ func (c *tlsH2Capture) header(ctx *EBPFParseContext, direction uint8, id uint32,
 			if s.method == "" {
 				return false
 			}
-			span := request.Span{Type: request.EventTypeHTTPClient}
+			span := request.Span{Type: request.EventTypeHTTPClient, Method: s.method, Path: s.path}
 			if ctx.httpEnricher != nil {
 				ctx.httpEnricher.EnrichRequestOnly(&span, &http.Request{Header: d.header})
 			}
@@ -311,7 +317,7 @@ func (c *tlsH2Capture) header(ctx *EBPFParseContext, direction uint8, id uint32,
 			if n >= 200 {
 				s.status = n
 				s.response = true
-				span := request.Span{Type: request.EventTypeHTTPClient, Status: n}
+				span := request.Span{Type: request.EventTypeHTTPClient, Method: s.method, Path: s.path, Status: n}
 				if ctx.httpEnricher != nil {
 					ctx.httpEnricher.EnrichResponseOnly(&span, &http.Response{Header: d.header})
 				}
