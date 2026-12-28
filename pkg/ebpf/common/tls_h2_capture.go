@@ -58,7 +58,7 @@ type tlsH2Direction struct {
 }
 type tlsH2Stream struct {
 	reqBytes, respBytes int64
-	start               uint64
+	start, end          uint64
 	request, response   bool
 	reqEnd, respEnd     bool
 	method, path        string
@@ -131,7 +131,7 @@ func readTLSH2Capture(ctx *EBPFParseContext, record *ringbuf.Record) (request.Sp
 		c = newTLSH2Capture(e)
 		ctx.tlsH2Captures.Add(key, c)
 	}
-	c.now = max(c.now, e.Time)
+	c.now = e.Time
 	if !c.bad && !c.consume(ctx, e.Direction, e.Offset, record.RawSample[size:]) {
 		c.invalidate()
 	}
@@ -203,10 +203,13 @@ func (c *tlsH2Capture) frame(ctx *EBPFParseContext, direction uint8, f http2.Fra
 			if len(c.streams) >= h2CaptureStreamLimit {
 				return false
 			}
-			s = &tlsH2Stream{start: d.frameTime}
+			s = &tlsH2Stream{}
 			c.streams[id] = s
 		}
 		if direction == directionSend {
+			if !s.request {
+				s.start = d.frameTime
+			}
 			s.reqBytes += size
 		} else {
 			s.respBytes += size
@@ -338,6 +341,7 @@ func (c *tlsH2Capture) header(ctx *EBPFParseContext, direction uint8, id uint32,
 }
 
 func (c *tlsH2Capture) complete(ctx *EBPFParseContext, id uint32, s *tlsH2Stream) {
+	s.end = max(s.end, s.start, c.now)
 	if !s.request || !s.response || !s.reqEnd || !s.respEnd {
 		return
 	}
@@ -348,7 +352,7 @@ func (c *tlsH2Capture) complete(ctx *EBPFParseContext, id uint32, s *tlsH2Stream
 		Statement: "https" + request.SchemeHostSeparator + s.authority, RequestHeaders: s.headers, ResponseHeaders: s.responseHeaders,
 		Peer: net.IP(c.conn.S_addr[:]).String(), Host: net.IP(c.conn.D_addr[:]).String(),
 		PeerPort: int(c.conn.S_port), HostPort: int(c.conn.D_port),
-		RequestStart: int64(s.start), Start: int64(s.start), End: int64(c.now),
+		RequestStart: int64(s.start), Start: int64(s.start), End: int64(s.end),
 		RequestMessageBytes: s.reqBytes, ResponseMessageBytes: s.respBytes,
 	})
 }
