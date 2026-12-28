@@ -137,7 +137,7 @@ func h2Record(t *testing.T, e tlsH2Chunk, data []byte) *ringbuf.Record {
 }
 
 func TestTLSH2LossGenerationAndProcessIsolation(t *testing.T) {
-	require.Equal(t, uintptr(72), unsafe.Sizeof(tlsH2Chunk{}))
+	require.Equal(t, uintptr(80), unsafe.Sizeof(tlsH2Chunk{}))
 	ctx, _ := h2CaptureContext(t)
 	e := tlsH2Chunk{Generation: 1, HostPID: 10, Direction: directionSend, Conn: goHTTPClientTestConnection()}
 	_, _, err := readTLSH2Capture(ctx, h2Record(t, e, []byte(http2.ClientPreface)))
